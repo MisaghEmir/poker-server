@@ -127,10 +127,14 @@ const UserSchema = new Schema<IUser>(
 
     email: {
       type: String,
-      required: true,
+      required: [true, "Email is required"],
       unique: true,
       lowercase: true,
       trim: true,
+      match: [
+        /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/,
+        "Please enter a valid email address",
+      ],
     },
 
     password: {

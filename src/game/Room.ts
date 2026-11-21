@@ -410,28 +410,37 @@ export default class Room {
     // =====================================================
 
     if (activePlayers.length === 2) {
-      // Heads-up
+      // HEADS-UP:
+      // Small Blind (Dealer) starts pre-flop
+
+      const smallBlindIndex = this.players.findIndex(
+        (player) => player.smallBlind,
+      );
+
+      if (
+        smallBlindIndex !== -1 &&
+        this.players[smallBlindIndex].chips > 0 &&
+        !this.players[smallBlindIndex].allIn
+      ) {
+        this.currentPlayerIndex = smallBlindIndex;
+      } else {
+        const nextIndex = this.findNextActivePlayer(smallBlindIndex);
+
+        this.currentPlayerIndex =
+          nextIndex !== -1 ? nextIndex : smallBlindIndex;
+      }
+    } else {
+      // 3+ PLAYERS:
+      // First player after Big Blind
+
       const bigBlindIndex = this.players.findIndex((player) => player.bigBlind);
 
-      this.currentPlayerIndex = this.players.findIndex(
-        (player) =>
-          player.id !== this.players[bigBlindIndex]?.id && player.chips >= 0,
-      );
-    } else {
-      // حالت عادی
-      this.currentPlayerIndex = (this.dealerIndex + 3) % this.players.length;
+      const nextIndex = this.findNextActivePlayer(bigBlindIndex);
 
-      // اگر بازیکن انتخاب‌شده چیپ ندارد، برو بعدی
-      let attempts = 0;
-
-      while (
-        this.players[this.currentPlayerIndex]?.chips <= 0 &&
-        attempts < this.players.length
-      ) {
-        this.currentPlayerIndex =
-          (this.currentPlayerIndex + 1) % this.players.length;
-
-        attempts++;
+      if (nextIndex !== -1) {
+        this.currentPlayerIndex = nextIndex;
+      } else {
+        this.currentPlayerIndex = bigBlindIndex;
       }
     }
 

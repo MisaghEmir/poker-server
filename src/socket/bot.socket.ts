@@ -1,3 +1,4 @@
+
 import { Server, Socket } from "socket.io";
 import User from "../models/User";
 
@@ -9,9 +10,7 @@ import { PlayerAction } from "../game/PlayerAction";
 import { GameState } from "../game/GameState";
 
 const turnTimers = new Map<string, NodeJS.Timeout>();
-
 const botTimers = new Map<string, NodeJS.Timeout>();
-
 const socketUsers = new Map<string, string>();
 
 const games = new Map<
@@ -54,16 +53,14 @@ export function pokerGameSocket(io: Server) {
             };
 
             const key = `${Number(smallBlind)}/${Number(bigBlind)}`;
-
             const range = tableRanges[key];
 
             if (!range) {
               throw new Error(`Unknown poker table stakes: ${key}`);
             }
 
-            return (
-              Math.floor(Math.random() * (range.max - range.min)) 
-              
+            return Math.floor(
+              Math.random() * (range.max - range.min) + range.min,
             );
           }
 
@@ -117,9 +114,15 @@ export function pokerGameSocket(io: Server) {
           const engine = new PokerEngine(room);
 
           engine.onUpdate = () => {
+            // بازی حذف شده یا با Engine جدید جایگزین شده؟
+            if (games.get(roomId)?.engine !== engine) return;
+
             emitGameUpdate(io, roomId, room);
 
             setTimeout(() => {
+              // جلوگیری از اجرای callback بازی حذف شده
+              if (games.get(roomId)?.engine !== engine) return;
+
               checkBotTurn(io, roomId, {
                 room,
                 engine,
@@ -149,7 +152,6 @@ export function pokerGameSocket(io: Server) {
 
         if (!existPlayer) {
           const player = new Player(userId, username, Number(chip));
-
           game.room.addPlayer(player);
         }
 
@@ -158,7 +160,6 @@ export function pokerGameSocket(io: Server) {
         // =================================================
 
         socketUsers.set(socket.id, userId);
-
         socket.join(roomId);
 
         // =================================================
@@ -192,7 +193,6 @@ export function pokerGameSocket(io: Server) {
       console.log("GAME START:", roomId);
 
       socket.emit("game-start", serialize(game.room, userId));
-
       socket.to(roomId).emit("game-start", serialize(game.room));
 
       checkBotTurn(io, roomId, game);
@@ -207,13 +207,18 @@ export function pokerGameSocket(io: Server) {
 
       if (!game) return;
 
+      // بازی باید هنوز معتبر باشد
+      if (games.get(roomId)?.engine !== game.engine) return;
+
       const player = game.room.players.find(
         (p) => String(p.id) === String(userId),
       );
 
       if (!player) return;
 
-      if (game.engine.getCurrentPlayer()?.id !== userId) {
+      if (
+        String(game.engine.getCurrentPlayer()?.id) !== String(userId)
+      ) {
         return;
       }
 
@@ -221,17 +226,16 @@ export function pokerGameSocket(io: Server) {
 
       if (timer) {
         clearTimeout(timer);
-
         turnTimers.delete(roomId);
       }
 
       game.engine.playerAction(player, action, amount);
 
       socket.emit("game-update", serialize(game.room, userId));
-
       socket.to(roomId).emit("game-update", serialize(game.room));
 
       setTimeout(() => {
+        if (games.get(roomId)?.engine !== game.engine) return;
         checkBotTurn(io, roomId, game);
       }, 700);
     });
@@ -243,57 +247,39 @@ export function pokerGameSocket(io: Server) {
     socket.on("add-chips-bot", async ({ roomId, userId, amount }) => {
       try {
         console.log("\n💰 ================= ADD CHIPS =================");
-
         console.log("ROOM:", roomId);
-
         console.log("USER:", userId);
-
         console.log("AMOUNT:", amount);
 
-        // =============================================
         // GAME
-        // =============================================
-
         const game = games.get(roomId);
 
         if (!game) {
           socket.emit("add-chips-error", {
             message: "Game not found.",
           });
-
           return;
         }
 
-        // =============================================
         // VALIDATE USER
-        // =============================================
-
         if (!userId) {
           socket.emit("add-chips-error", {
             message: "User not found.",
           });
-
           return;
         }
 
-        // =============================================
         // CHECK SOCKET USER
-        // =============================================
-
         const socketUserId = socketUsers.get(socket.id);
 
         if (String(socketUserId) !== String(userId)) {
           socket.emit("add-chips-error", {
             message: "Unauthorized.",
           });
-
           return;
         }
 
-        // =============================================
         // AMOUNT
-        // =============================================
-
         const addAmount = Number(amount);
 
         if (
@@ -304,14 +290,10 @@ export function pokerGameSocket(io: Server) {
           socket.emit("add-chips-error", {
             message: "Invalid chip amount.",
           });
-
           return;
         }
 
-        // =============================================
         // FIND PLAYER
-        // =============================================
-
         const player = game.room.players.find(
           (p) => String(p.id) === String(userId),
         );
@@ -320,32 +302,21 @@ export function pokerGameSocket(io: Server) {
           socket.emit("add-chips-error", {
             message: "Player is not in this table.",
           });
-
           return;
         }
 
-        // =============================================
         // BOT CHECK
-        // =============================================
-
         if (player instanceof PokerBot) {
           socket.emit("add-chips-error", {
             message: "Bots cannot add chips.",
           });
-
           return;
         }
 
-        // =============================================
         // DEDUCT FROM USER ACCOUNT
-        //
-        // ATOMIC OPERATION
-        // =============================================
-
         const updatedUser = await User.findOneAndUpdate(
           {
             _id: userId,
-
             chips: {
               $gte: addAmount,
             },
@@ -360,52 +331,33 @@ export function pokerGameSocket(io: Server) {
           },
         );
 
-        // =============================================
         // NOT ENOUGH ACCOUNT CHIPS
-        // =============================================
-
         if (!updatedUser) {
           console.log("❌ NOT ENOUGH ACCOUNT CHIPS");
 
           socket.emit("add-chips-error", {
             message: "Not enough chips.",
           });
-
           return;
         }
 
-        // =============================================
         // ADD TO TABLE
-        // =============================================
-
         player.chips += addAmount;
 
         console.log("✅ ADD CHIPS SUCCESS");
-
         console.log("👤 PLAYER:", player.username);
-
         console.log("➕ ADDED:", addAmount);
-
         console.log("🎰 TABLE CHIPS:", player.chips);
-
         console.log("💰 ACCOUNT CHIPS:", updatedUser.chips);
 
-        // =============================================
         // SUCCESS EVENT
-        // =============================================
-
         socket.emit("add-chips-success", {
           amount: addAmount,
-
           tableChips: player.chips,
-
           accountChips: updatedUser.chips,
         });
 
-        // =============================================
         // UPDATE EVERY PLAYER
-        // =============================================
-
         emitGameUpdate(io, roomId, game.room);
 
         console.log("================================================\n");
@@ -457,6 +409,11 @@ async function checkBotTurn(
     engine: PokerEngine;
   },
 ) {
+  // بازی حذف شده یا Engine قدیمی است
+  if (games.get(roomId)?.engine !== game.engine) {
+    return;
+  }
+
   if (game.room.state === GameState.SHOWDOWN) {
     return;
   }
@@ -465,10 +422,7 @@ async function checkBotTurn(
 
   if (!player) return;
 
-  // =======================================================
   // HUMAN TURN
-  // =======================================================
-
   if (!(player instanceof PokerBot)) {
     io.to(roomId).emit("turn-start", {
       playerId: player.id,
@@ -478,58 +432,81 @@ async function checkBotTurn(
     return;
   }
 
-  // =======================================================
   // BOT TIMER
-  // =======================================================
-
   const oldTimer = botTimers.get(roomId);
 
   if (oldTimer) {
     clearTimeout(oldTimer);
   }
 
- let thinkTime = 1000;
+  let thinkTime = 1000;
 
-switch (player.style) {
-  case "tight":
-    thinkTime = 2500 + Math.random() * 1000;
-    break;
+  switch (player.style) {
+    case "tight":
+      thinkTime = 2500 + Math.random() * 1000;
+      break;
 
-  case "aggressive":
-    thinkTime = 1500 + Math.random() * 700;
-    break;
+    case "aggressive":
+      thinkTime = 1500 + Math.random() * 700;
+      break;
 
-  case "balanced":
-    thinkTime = 2000 + Math.random() * 1000;
-    break;
+    case "balanced":
+      thinkTime = 2000 + Math.random() * 1000;
+      break;
 
-  case "loose":
-    thinkTime = 2000 + Math.random() * 2000;
-    break;
-}
+    case "loose":
+      thinkTime = 2000 + Math.random() * 2000;
+      break;
+  }
 
   const currentPlayerId = player.id;
 
   const timer = setTimeout(async () => {
-    if (game.engine.getCurrentPlayer()?.id !== currentPlayerId) {
-      console.log("OLD TIMER STOP:", player.username);
+    // بررسی معتبر بودن بازی
+    if (games.get(roomId)?.engine !== game.engine) {
+      console.log("BOT TIMER CANCELLED: GAME REMOVED");
+      return;
+    }
 
+    if (
+      String(game.engine.getCurrentPlayer()?.id) !==
+      String(currentPlayerId)
+    ) {
+      console.log("OLD TIMER STOP:", player.username);
       return;
     }
 
     if (game.room.state === GameState.SHOWDOWN) {
       console.log("CHECKBOT SHOWDOWN");
-
       return;
     }
 
+    // محاسبه حرکت ربات
     const move = await player.think(game.engine);
+
+    // بررسی مجدد پس از عملیات async
+    if (games.get(roomId)?.engine !== game.engine) {
+      console.log("BOT THINK CANCELLED: GAME REMOVED");
+      return;
+    }
+
+    if (
+      String(game.engine.getCurrentPlayer()?.id) !==
+      String(currentPlayerId)
+    ) {
+      return;
+    }
 
     game.engine.playerAction(player, move.action, move.amount);
 
     emitGameUpdate(io, roomId, game.room);
 
     await new Promise((resolve) => setTimeout(resolve, 700));
+
+    // بازی ممکن است در طول انتظار حذف شده باشد
+    if (games.get(roomId)?.engine !== game.engine) {
+      return;
+    }
 
     checkBotTurn(io, roomId, game);
   }, thinkTime);
@@ -570,39 +547,28 @@ function serialize(room: Room, userId?: string) {
     winner: room.winner
       ? {
           id: room.winner.id,
-
           username: room.winner.username,
-
           hand: room.winnerHand,
-
           winnerCards: room.winnerCards,
         }
       : null,
 
     players: room.players.map((p) => ({
       id: p.id,
-
       username: p.username,
-
       chips: p.chips,
-
       bet: p.currentBet,
-
       folded: p.folded,
-
       currentBet: p.currentBet,
-
       lastAction: p.lastAction,
-
       dealer: p.dealer,
-
       smallBlind: p.smallBlind,
-
       bigBlind: p.bigBlind,
-
       isBot: (p as any).isBot ?? false,
-
-      hand: room.state === GameState.SHOWDOWN || p.id === userId ? p.hand : [],
+      hand:
+        room.state === GameState.SHOWDOWN || p.id === userId
+          ? p.hand
+          : [],
     })),
   };
 }
@@ -611,19 +577,19 @@ function serialize(room: Room, userId?: string) {
 // REMOVE PLAYER
 // =========================================================
 
-async function removePlayer(socket: Socket, io: Server, shouldRefund = false) {
+async function removePlayer(
+  socket: Socket,
+  io: Server,
+  shouldRefund = false,
+) {
   const userId = socketUsers.get(socket.id);
 
   if (!userId) {
     console.log("⚠️ REMOVE PLAYER → USER NOT FOUND:", socket.id);
-
     return;
   }
 
-  // ================================================
   // FIND GAME + PLAYER BEFORE DELETE
-  // ================================================
-
   let targetGame:
     | {
         room: Room;
@@ -632,7 +598,6 @@ async function removePlayer(socket: Socket, io: Server, shouldRefund = false) {
     | undefined;
 
   let targetRoomId: string | undefined;
-
   let playerIndex = -1;
 
   for (const [roomId, game] of games.entries()) {
@@ -650,18 +615,13 @@ async function removePlayer(socket: Socket, io: Server, shouldRefund = false) {
 
   if (!targetGame || !targetRoomId || playerIndex === -1) {
     socketUsers.delete(socket.id);
-
     console.log("⚠️ PLAYER GAME NOT FOUND:", userId);
-
     return;
   }
 
   const player = targetGame.room.players[playerIndex];
 
-  // ================================================
   // REFUND ON UNEXPECTED DISCONNECT
-  // ================================================
-
   if (shouldRefund && !(player instanceof PokerBot)) {
     const refundAmount = Math.max(0, Math.floor(Number(player.chips)));
 
@@ -685,11 +645,8 @@ async function removePlayer(socket: Socket, io: Server, shouldRefund = false) {
           );
 
           console.log("👤 USER:", userId);
-
           console.log("🎰 ROOM:", targetRoomId);
-
           console.log("↩️ REFUNDED:", refundAmount);
-
           console.log("💰 ACCOUNT CHIPS:", updatedUser.chips);
 
           console.log(
@@ -706,82 +663,57 @@ async function removePlayer(socket: Socket, io: Server, shouldRefund = false) {
     }
   }
 
-  // ================================================
   // REMOVE SOCKET USER
-  // ================================================
-
   socketUsers.delete(socket.id);
 
-  // ================================================
   // FOLD IF CURRENT PLAYER
-  // ================================================
-
-  if (targetGame.engine.getCurrentPlayer()?.id === userId) {
+  if (
+    String(targetGame.engine.getCurrentPlayer()?.id) ===
+    String(userId)
+  ) {
     targetGame.engine.playerAction(player, PlayerAction.FOLD);
   }
 
-  // ================================================
   // REMOVE PLAYER
-  // ================================================
-
   targetGame.room.removePlayer(userId);
 
-  // ================================================
   // HUMAN PLAYERS
-  // ================================================
-
-  const humanPlayers = targetGame.room.players.filter((p) => !(p as any).isBot);
+  const humanPlayers = targetGame.room.players.filter(
+    (p) => !(p as any).isBot,
+  );
 
   if (humanPlayers.length === 0) {
     console.log("STOP GAME:", targetRoomId);
 
-    // ==============================================
-    // ROUND TIMER
-    // ==============================================
+    // IMPORTANT: invalidate the game before clearing timers
+    games.delete(targetRoomId);
 
+    // ROUND TIMER
     if (targetGame.engine.roundTimer) {
       clearTimeout(targetGame.engine.roundTimer);
-
       targetGame.engine.roundTimer = undefined;
     }
 
-    // ==============================================
     // BOT TIMER
-    // ==============================================
-
     const botTimer = botTimers.get(targetRoomId);
 
     if (botTimer) {
       clearTimeout(botTimer);
-
       botTimers.delete(targetRoomId);
     }
 
-    // ==============================================
     // TURN TIMER
-    // ==============================================
-
     const turnTimer = turnTimers.get(targetRoomId);
 
     if (turnTimer) {
       clearTimeout(turnTimer);
-
       turnTimers.delete(targetRoomId);
     }
-
-    // ==============================================
-    // DELETE GAME
-    // ==============================================
-
-    games.delete(targetRoomId);
 
     return;
   }
 
-  // ================================================
   // UPDATE REMAINING PLAYERS
-  // ================================================
-
   emitGameUpdate(io, targetRoomId, targetGame.room);
 
   checkBotTurn(io, targetRoomId, targetGame);

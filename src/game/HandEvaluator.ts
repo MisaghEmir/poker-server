@@ -1,3 +1,4 @@
+
 import { Card } from "./Card";
 
 export interface HandResult {
@@ -6,247 +7,345 @@ export interface HandResult {
   winningCards: Card[];
 }
 
+type EvaluatedHand = {
+  score: number;
+  name: string;
+  winningCards: Card[];
+};
+
 export default class HandEvaluator {
   static evaluate(
     hand: Card[],
     community: Card[],
   ): HandResult {
-    const cards = [...hand, ...community];
+    const allCards = [...hand, ...community];
 
-    const ranks = cards.map((c) => c.rank);
-    const suits = cards.map((c) => c.suit);
+    if (allCards.length < 5) {
+      return this.evaluateFive(allCards);
+    }
 
-    const rankCount = this.count(ranks);
-    const suitCount = this.count(suits);
+    const combinations = this.getCombinations(
+      allCards,
+      5,
+    );
 
-    const pairs = Object.entries(rankCount)
-      .filter(([, count]) => count === 2)
-      .map(([rank]) => rank);
+    let bestResult: EvaluatedHand | null = null;
 
-    const triples = Object.entries(rankCount)
-      .filter(([, count]) => count === 3)
-      .map(([rank]) => rank);
+    for (const combination of combinations) {
+      const result = this.evaluateFive(combination);
 
-    const quads = Object.entries(rankCount)
-      .filter(([, count]) => count === 4)
-      .map(([rank]) => rank);
+      if (
+        !bestResult ||
+        result.score > bestResult.score
+      ) {
+        bestResult = result;
+      }
+    }
+
+    return bestResult!;
+  }
+
+  /**
+   * Evaluate exactly 5 cards
+   */
+  private static evaluateFive(
+    cards: Card[],
+  ): EvaluatedHand {
+    const values = cards
+      .map((card) => this.rankValue(card.rank))
+      .sort((a, b) => b - a);
+
+    const rankCount = this.count(values);
+    const groups = Object.entries(rankCount)
+      .map(([rank, count]) => ({
+        rank: Number(rank),
+        count,
+      }))
+      .sort(
+        (a, b) =>
+          b.count - a.count ||
+          b.rank - a.rank,
+      );
+
+    const isFlush =
+      cards.every(
+        (card) => card.suit === cards[0].suit,
+      );
+
+    const straightHigh =
+      this.getStraightHigh(values);
+
+    const isStraight = straightHigh !== 0;
+
+    /**
+     * STRAIGHT FLUSH
+     */
+    if (isFlush && isStraight) {
+      return this.result(
+        8,
+        "STRAIGHT FLUSH",
+        [straightHigh],
+        cards,
+      );
+    }
 
     /**
      * FOUR OF A KIND
      */
-    if (quads.length > 0) {
-      const rank = quads[0];
+    if (groups[0]?.count === 4) {
+      const quad = groups[0].rank;
+      const kicker = groups[1].rank;
 
-      return {
-        score: 800,
-        name: "FOUR OF A KIND",
-        winningCards: cards.filter(
-          (card) => card.rank === rank,
-        ),
-      };
+      return this.result(
+        7,
+        "FOUR OF A KIND",
+        [quad, kicker],
+        cards,
+      );
     }
 
     /**
      * FULL HOUSE
      */
     if (
-      triples.length > 0 &&
-      pairs.length > 0
+      groups[0]?.count === 3 &&
+      groups[1]?.count === 2
     ) {
-      const tripleRank = triples[0];
-      const pairRank = pairs[0];
-
-      return {
-        score: 700,
-        name: "FULL HOUSE",
-        winningCards: cards.filter(
-          (card) =>
-            card.rank === tripleRank ||
-            card.rank === pairRank,
-        ),
-      };
+      return this.result(
+        6,
+        "FULL HOUSE",
+        [groups[0].rank, groups[1].rank],
+        cards,
+      );
     }
 
     /**
      * FLUSH
      */
-    const flushSuit = Object.entries(suitCount)
-      .find(([, count]) => count >= 5)?.[0];
-
-    if (flushSuit) {
-      return {
-        score: 600,
-        name: "FLUSH",
-        winningCards: cards.filter(
-          (card) => card.suit === flushSuit,
-        ),
-      };
+    if (isFlush) {
+      return this.result(
+        5,
+        "FLUSH",
+        values,
+        cards,
+      );
     }
 
     /**
      * STRAIGHT
      */
-    const straightRanks =
-      this.getStraightRanks(ranks);
-
-    if (straightRanks.length === 5) {
-      return {
-        score: 500,
-        name: "STRAIGHT",
-        winningCards: cards.filter(
-          (card) =>
-            straightRanks.includes(
-              this.rankValue(card.rank),
-            ),
-        ),
-      };
+    if (isStraight) {
+      return this.result(
+        4,
+        "STRAIGHT",
+        [straightHigh],
+        cards,
+      );
     }
 
     /**
      * THREE OF A KIND
      */
-    if (triples.length > 0) {
-      const rank = triples[0];
+    if (groups[0]?.count === 3) {
+      const kickers = groups
+        .filter((group) => group.count === 1)
+        .map((group) => group.rank)
+        .sort((a, b) => b - a);
 
-      return {
-        score: 400,
-        name: "THREE OF A KIND",
-        winningCards: cards.filter(
-          (card) => card.rank === rank,
-        ),
-      };
+      return this.result(
+        3,
+        "THREE OF A KIND",
+        [groups[0].rank, ...kickers],
+        cards,
+      );
     }
 
     /**
      * TWO PAIR
      */
-    if (pairs.length >= 2) {
-      const pairRanks = pairs.slice(0, 2);
+    if (
+      groups[0]?.count === 2 &&
+      groups[1]?.count === 2
+    ) {
+      const highPair = Math.max(
+        groups[0].rank,
+        groups[1].rank,
+      );
 
-      return {
-        score: 300,
-        name: "TWO PAIR",
-        winningCards: cards.filter(
-          (card) =>
-            pairRanks.includes(card.rank),
-        ),
-      };
+      const lowPair = Math.min(
+        groups[0].rank,
+        groups[1].rank,
+      );
+
+      const kicker = groups
+        .filter((group) => group.count === 1)
+        .map((group) => group.rank)[0];
+
+      return this.result(
+        2,
+        "TWO PAIR",
+        [highPair, lowPair, kicker],
+        cards,
+      );
     }
 
     /**
      * ONE PAIR
      */
-    if (pairs.length === 1) {
-      const rank = pairs[0];
+    if (groups[0]?.count === 2) {
+      const kickers = groups
+        .filter((group) => group.count === 1)
+        .map((group) => group.rank)
+        .sort((a, b) => b - a);
 
-      return {
-        score: 200,
-        name: "PAIR",
-        winningCards: cards.filter(
-          (card) => card.rank === rank,
-        ),
-      };
+      return this.result(
+        1,
+        "PAIR",
+        [groups[0].rank, ...kickers],
+        cards,
+      );
     }
 
     /**
      * HIGH CARD
      */
-    const sorted = [...cards].sort(
-      (a, b) =>
-        this.rankValue(b.rank) -
-        this.rankValue(a.rank),
+    return this.result(
+      0,
+      "HIGH CARD",
+      values,
+      cards,
     );
+  }
 
-    const highCard = sorted[0];
+  /**
+   * Create comparable score
+   */
+  private static result(
+    category: number,
+    name: string,
+    kickers: number[],
+    cards: Card[],
+  ): EvaluatedHand {
+    const normalizedKickers = [
+      ...kickers,
+      0,
+      0,
+      0,
+      0,
+      0,
+    ].slice(0, 5);
+
+    let score = category;
+
+    for (const value of normalizedKickers) {
+      score = score * 15 + value;
+    }
 
     return {
-      score: 100,
-      name: "HIGH CARD",
-      winningCards: highCard
-        ? [highCard]
-        : [],
+      score,
+      name,
+      winningCards: cards,
     };
   }
 
+  /**
+   * Count values
+   */
   private static count(
-    arr: string[],
-  ): Record<string, number> {
-    const result: Record<
-      string,
-      number
-    > = {};
+    arr: number[],
+  ): Record<number, number> {
+    const result: Record<number, number> = {};
 
-    arr.forEach((item) => {
-      result[item] =
-        (result[item] || 0) + 1;
-    });
+    for (const item of arr) {
+      result[item] = (result[item] || 0) + 1;
+    }
 
     return result;
   }
 
+  /**
+   * Rank value
+   */
   private static rankValue(
     rank: string,
   ): number {
     switch (rank) {
       case "A":
         return 14;
-
       case "K":
         return 13;
-
       case "Q":
         return 12;
-
       case "J":
         return 11;
-
       default:
         return Number(rank);
     }
   }
 
-  private static getStraightRanks(
-    ranks: string[],
-  ): number[] {
-    const values = [
-      ...new Set(
-        ranks.map((rank) =>
-          this.rankValue(rank),
-        ),
-      ),
-    ].sort((a, b) => a - b);
+  /**
+   * Detect straight and return highest rank
+   * Handles A2345
+   */
+  private static getStraightHigh(
+    values: number[],
+  ): number {
+    const unique = [
+      ...new Set(values),
+    ].sort((a, b) => b - a);
 
-    /**
-     * A2345
-     */
-    if (
-      values.includes(14) &&
-      values.includes(2) &&
-      values.includes(3) &&
-      values.includes(4) &&
-      values.includes(5)
-    ) {
-      return [14, 2, 3, 4, 5];
+    // Ace can also be used as 1
+    if (unique.includes(14)) {
+      unique.push(1);
     }
 
-    let run: number[] = [];
+    for (let i = 0; i <= unique.length - 5; i++) {
+      const sequence = unique.slice(i, i + 5);
 
-    for (let i = 0; i < values.length; i++) {
       if (
-        run.length === 0 ||
-        values[i] ===
-          run[run.length - 1] + 1
+        sequence[0] - sequence[4] === 4 &&
+        new Set(sequence).size === 5
       ) {
-        run.push(values[i]);
-      } else {
-        run = [values[i]];
-      }
-
-      if (run.length >= 5) {
-        return run.slice(-5);
+        return sequence[0];
       }
     }
 
-    return [];
+    return 0;
+  }
+
+  /**
+   * Generate combinations
+   */
+  private static getCombinations<T>(
+    array: T[],
+    size: number,
+  ): T[][] {
+    const result: T[][] = [];
+
+    const generate = (
+      start: number,
+      current: T[],
+    ) => {
+      if (current.length === size) {
+        result.push([...current]);
+        return;
+      }
+
+      for (
+        let i = start;
+        i <= array.length - (size - current.length);
+        i++
+      ) {
+        current.push(array[i]);
+
+        generate(i + 1, current);
+
+        current.pop();
+      }
+    };
+
+    generate(0, []);
+
+    return result;
   }
 }

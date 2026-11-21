@@ -30,7 +30,9 @@ export default class PokerEngine {
 
   /** بازیکنانی که هنوز می‌توانند شرط ببندند (نه فولد، نه All-In) */
   getPlayersWhoCanAct(): Player[] {
-    return this.room.players.filter((p) => !p.folded && !p.allIn);
+    return this.room.players.filter(
+      (p) => !p.folded && !p.allIn && p.chips > 0,
+    );
   }
 
   /**
@@ -39,7 +41,30 @@ export default class PokerEngine {
    * در این حالت باید بورد تا River پخش شود و Showdown شود.
    */
   isActionClosed(): boolean {
-    return this.getPlayersWhoCanAct().length <= 1;
+    const activePlayers = this.getActivePlayers();
+    const playersWhoCanAct = this.getPlayersWhoCanAct();
+
+    // هیچ بازیکنی امکان شرط‌بندی ندارد
+    if (playersWhoCanAct.length === 0) {
+      return true;
+    }
+
+    // بیش از یک بازیکن هنوز می‌تواند شرط ببندد
+    if (playersWhoCanAct.length > 1) {
+      return false;
+    }
+
+    // فقط یک بازیکن باقی مانده که می‌تواند حرکت کند
+    const lastPlayer = playersWhoCanAct[0];
+
+    const highestBet = Math.max(...activePlayers.map((p) => p.currentBet));
+
+    // اگر هنوز باید کال کند یا حرکتش را انجام نداده،
+    // نباید کارت‌های باقی‌مانده پخش شوند.
+    return (
+      lastPlayer.currentBet >= highestBet &&
+      (lastPlayer as any).actedThisRound === true
+    );
   }
 
   // =====================================================
@@ -61,7 +86,7 @@ export default class PokerEngine {
 
       const p = this.room.players[this.room.currentPlayerIndex];
       // هم فولد و هم All-In را رد کن
-      if (!p.folded && !p.allIn) break;
+      if (!p.folded && !p.allIn && p.chips > 0) break;
     } while (true);
   }
 
@@ -191,13 +216,16 @@ export default class PokerEngine {
 
     // شروع‌کننده راند جدید (نزدیک‌ترین بازیکن فعال بعد از SB)
     const smallBlindIndex = this.room.players.findIndex((p) => p.smallBlind);
+
     let start =
       smallBlindIndex >= 0 ? smallBlindIndex : this.room.currentPlayerIndex;
 
     let count = 0;
+
     while (
       (this.room.players[start]?.folded ||
-        this.room.players[start]?.allIn) &&
+        this.room.players[start]?.allIn ||
+        this.room.players[start]?.chips <= 0) &&
       count < this.room.players.length
     ) {
       start = (start + 1) % this.room.players.length;
@@ -223,8 +251,26 @@ export default class PokerEngine {
   playerAction(player: Player, action: PlayerAction, amount = 0) {
     if (
       this.room.state === GameState.SHOWDOWN ||
-      this.room.state === GameState.FINISHED
+      this.room.state === GameState.FINISHED ||
+      this.room.state === GameState.WAITING
     ) {
+      return;
+    }
+
+    const currentPlayer = this.getCurrentPlayer();
+
+    if (!currentPlayer || currentPlayer.id !== player.id) {
+      console.log(
+        "⚠️ INVALID TURN:",
+        player.username,
+        "CURRENT:",
+        currentPlayer?.username,
+      );
+      return;
+    }
+
+    if (player.folded || player.allIn || player.chips <= 0) {
+      console.log("⚠️ PLAYER CANNOT ACT:", player.username);
       return;
     }
 
@@ -372,8 +418,7 @@ export default class PokerEngine {
     // All-Inها نیازی به actedThisRound ندارند
     return activePlayers.every(
       (p) =>
-        p.allIn ||
-        ((p as any).actedThisRound && p.currentBet === highestBet),
+        p.allIn || ((p as any).actedThisRound && p.currentBet === highestBet),
     );
   }
 
