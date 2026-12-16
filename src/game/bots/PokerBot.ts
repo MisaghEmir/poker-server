@@ -1,3 +1,4 @@
+
 import Player from "../Player";
 import HandEvaluator from "../HandEvaluator";
 import PokerEngine from "../PokerEngine";
@@ -25,14 +26,9 @@ export default class PokerBot extends Player {
     id: string,
     username: string,
     style: BotStyle = "balanced",
-    minBuyIn = 1000,
-    maxBuyIn = 10000,
+    chips = 1000,
   ) {
-    const min = Math.max(1, Math.floor(Math.min(minBuyIn, maxBuyIn)));
-    const max = Math.max(min, Math.floor(Math.max(minBuyIn, maxBuyIn)));
-    const chips = Math.floor(Math.random() * (max - min + 1)) + min;
-
-    super(id, username, chips);
+    super(id, username, Math.max(1, Math.floor(chips)));
     this.style = style;
   }
 
@@ -51,7 +47,9 @@ export default class PokerBot extends Player {
   }
 
   getActiveOpponents(engine: PokerEngine) {
-    return engine.room.players.filter((p) => p.id !== this.id && !p.folded);
+    return engine.room.players.filter(
+      (p) => p.id !== this.id && !p.folded,
+    );
   }
 
   getHighestBet(engine: PokerEngine): number {
@@ -75,7 +73,6 @@ export default class PokerBot extends Player {
   }
 
   private getStyleConfig(): StyleConfig {
-    // 🔥 بلوف و تهاجم خیلی بالاتر
     return {
       tight: {
         looseness: 1.05,
@@ -137,19 +134,20 @@ export default class PokerBot extends Player {
         base = 0.42;
         break;
       case 1:
-        base = 0.28; // High card دیگه خیلی ضعیف حساب نشه
+        base = 0.28;
         break;
       default:
         base = 0.2;
     }
 
-    // preflop: تقریباً همه دست‌ها قابل‌بازی‌تر
     if (street === "preflop") {
-      if (category >= 2) return Math.min(1, base + 0.2); // جفت+
-      return Math.min(0.55, base + 0.22); // high card preflop ~0.5
+      if (category >= 2) return Math.min(1, base + 0.2);
+      return Math.min(0.55, base + 0.22);
     }
+
     if (street === "flop") return Math.min(1, base * 1.1);
     if (street === "turn") return Math.min(1, base * 1.04);
+
     return base;
   }
 
@@ -183,6 +181,7 @@ export default class PokerBot extends Player {
           : street === "turn"
             ? 0.55 + Math.random() * 0.35
             : 0.45 + Math.random() * 0.3;
+
       target = Math.floor(pot * potFactor * config.aggression);
     } else if (isBluff) {
       target = Math.floor(pot * (0.4 + Math.random() * 0.4));
@@ -215,9 +214,7 @@ export default class PokerBot extends Player {
       return { action: PlayerAction.FOLD, amount: 0 };
     }
 
-    // ═══════════════════════════════════════
-    // 1) حریف All-In → خیلی راحت‌تر کال
-    // ═══════════════════════════════════════
+    // 1) Opponent All-In
     if (opponentAllIn) {
       const willCall =
         normalized >= 0.28 ||
@@ -237,9 +234,7 @@ export default class PokerBot extends Player {
       };
     }
 
-    // ═══════════════════════════════════════
-    // 2) دست خیلی قوی (≥ 0.72)
-    // ═══════════════════════════════════════
+    // 2) Very strong hand
     if (normalized >= 0.72) {
       if (
         chips <= blind * 15 ||
@@ -270,9 +265,7 @@ export default class PokerBot extends Player {
         : { action: PlayerAction.CHECK, amount: 0 };
     }
 
-    // ═══════════════════════════════════════
-    // 3) دست خوب (≥ 0.48) — pair+ / trips-
-    // ═══════════════════════════════════════
+    // 3) Good hand
     if (normalized >= 0.48) {
       if (
         (spr < 4 || chips <= blind * 18) &&
@@ -299,7 +292,6 @@ export default class PokerBot extends Player {
         };
       }
 
-      // تقریباً همیشه کال/چک
       if (
         callAmount === 0 ||
         potOdds <= 0.4 * config.looseness ||
@@ -310,7 +302,6 @@ export default class PokerBot extends Player {
           : { action: PlayerAction.CHECK, amount: 0 };
       }
 
-      // فقط بت خیلی سنگین روی river فولد
       if (street === "river" && potOdds > 0.5) {
         return { action: PlayerAction.FOLD, amount: 0 };
       }
@@ -320,19 +311,18 @@ export default class PokerBot extends Player {
         : { action: PlayerAction.CHECK, amount: 0 };
     }
 
-    // ═══════════════════════════════════════
-    // 4) دست متوسط (≥ 0.30)
-    // ═══════════════════════════════════════
+    // 4) Medium hand
     if (normalized >= 0.3) {
-      // بدون بت → بلوف / فشار زیاد
       if (callAmount === 0) {
         const pressureChance =
-          (this.style === "aggressive" ? 0.5 : 0.35) * config.aggression;
+          (this.style === "aggressive" ? 0.5 : 0.35) *
+          config.aggression;
 
         if (Math.random() < pressureChance && chips > blind * 2) {
           if (spr < 3 && Math.random() < 0.45) {
             return { action: PlayerAction.ALL_IN, amount: chips };
           }
+
           return {
             action: PlayerAction.RAISE,
             amount: this.sizeRaise(
@@ -346,10 +336,10 @@ export default class PokerBot extends Player {
             ),
           };
         }
+
         return { action: PlayerAction.CHECK, amount: 0 };
       }
 
-      // کال خیلی آسان‌تر
       if (
         potOdds <= 0.35 * config.looseness ||
         callAmount <= blind * 3 ||
@@ -365,9 +355,7 @@ export default class PokerBot extends Player {
       return { action: PlayerAction.FOLD, amount: 0 };
     }
 
-    // ═══════════════════════════════════════
-    // 5) دست ضعیف → بلوف سنگین
-    // ═══════════════════════════════════════
+    // 5) Weak hand / bluff
     if (callAmount === 0 && chips > blind * 2) {
       const bluffChance =
         config.bluff *
@@ -375,7 +363,6 @@ export default class PokerBot extends Player {
         (opponents === 1 ? 1.35 : 0.9);
 
       if (Math.random() < bluffChance) {
-        // بلوف All-In بیشتر
         if (
           (spr < 3.5 || opponents === 1 || street === "river") &&
           Math.random() < 0.4 * config.aggression
@@ -400,9 +387,8 @@ export default class PokerBot extends Player {
       return { action: PlayerAction.CHECK, amount: 0 };
     }
 
-    // Facing bet با دست ضعیف
+    // Facing a bet with a weak hand
     if (callAmount > 0) {
-      // بت کوچک / preflop → کال
       if (
         callAmount <= blind * 2.5 ||
         potOdds <= 0.22 * config.looseness ||
@@ -411,7 +397,6 @@ export default class PokerBot extends Player {
         return { action: PlayerAction.CALL, amount: callCost };
       }
 
-      // گاهی کال سبک (بلوف‌کچر)
       if (Math.random() < 0.25 * config.looseness) {
         return { action: PlayerAction.CALL, amount: callCost };
       }
