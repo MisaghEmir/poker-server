@@ -1,3 +1,4 @@
+
 import Room from "./Room";
 import Player from "./Player";
 import { GameState } from "./GameState";
@@ -10,6 +11,9 @@ export default class PokerEngine {
 
   onUpdate?: () => void;
   onWin?: (playerId: string, amount: number) => void;
+
+  // شناسه یکتای هر نوبت
+  turnId = 0;
 
   constructor(room: Room) {
     this.room = room;
@@ -28,7 +32,7 @@ export default class PokerEngine {
     return this.room.players.filter((p) => !p.folded);
   }
 
-  /** بازیکنانی که هنوز می‌توانند شرط ببندند (نه فولد، نه All-In) */
+  /** بازیکنانی که هنوز می‌توانند شرط ببندند */
   getPlayersWhoCanAct(): Player[] {
     return this.room.players.filter(
       (p) => !p.folded && !p.allIn && p.chips > 0,
@@ -37,30 +41,23 @@ export default class PokerEngine {
 
   /**
    * آیا دیگر شرط‌بندی ممکن نیست؟
-   * یعنی کمتر از ۲ نفر باقی مانده که بتوانند بازی کنند.
-   * در این حالت باید بورد تا River پخش شود و Showdown شود.
    */
   isActionClosed(): boolean {
     const activePlayers = this.getActivePlayers();
     const playersWhoCanAct = this.getPlayersWhoCanAct();
 
-    // هیچ بازیکنی امکان شرط‌بندی ندارد
     if (playersWhoCanAct.length === 0) {
       return true;
     }
 
-    // بیش از یک بازیکن هنوز می‌تواند شرط ببندد
     if (playersWhoCanAct.length > 1) {
       return false;
     }
 
-    // فقط یک بازیکن باقی مانده که می‌تواند حرکت کند
     const lastPlayer = playersWhoCanAct[0];
 
     const highestBet = Math.max(...activePlayers.map((p) => p.currentBet));
 
-    // اگر هنوز باید کال کند یا حرکتش را انجام نداده،
-    // نباید کارت‌های باقی‌مانده پخش شوند.
     return (
       lastPlayer.currentBet >= highestBet &&
       (lastPlayer as any).actedThisRound === true
@@ -68,7 +65,7 @@ export default class PokerEngine {
   }
 
   // =====================================================
-  // NEXT TURN  (فولد + All-In را رد می‌کند)
+  // NEXT TURN
   // =====================================================
 
   nextTurn() {
@@ -82,22 +79,31 @@ export default class PokerEngine {
         (this.room.currentPlayerIndex + 1) % totalPlayers;
 
       count++;
+
       if (count > totalPlayers) return;
 
       const p = this.room.players[this.room.currentPlayerIndex];
-      // هم فولد و هم All-In را رد کن
-      if (!p.folded && !p.allIn && p.chips > 0) break;
+
+      if (!p.folded && !p.allIn && p.chips > 0) {
+        break;
+      }
     } while (true);
+
+    // هر بار نوبت عوض می‌شود، شناسه جدید تولید می‌شود
+    this.turnId++;
+
+    console.log(
+      "🔄 NEW TURN:",
+      this.getCurrentPlayer()?.username,
+      "TURN ID:",
+      this.turnId,
+    );
   }
 
   // =====================================================
   // RUN BOARD TO RIVER + SHOWDOWN
   // =====================================================
 
-  /**
-   * کارت‌های باقی‌مانده را یکی‌یکی پخش می‌کند
-   * و در نهایت Showdown می‌کند.
-   */
   runOutBoardAndShowdown() {
     console.log("🃏 ACTION CLOSED → RUNNING BOARD TO RIVER");
 
@@ -129,11 +135,9 @@ export default class PokerEngine {
 
       this.onUpdate?.();
 
-      // کمی تأخیر برای UI
       this.roundTimer = setTimeout(dealNext, 900);
     };
 
-    // اگر همین الان ۵ کارت داریم مستقیم showdown
     if (this.room.communityCards.length >= 5) {
       this.room.state = GameState.SHOWDOWN;
       this.onUpdate?.();
@@ -156,7 +160,6 @@ export default class PokerEngine {
 
     const activePlayers = this.getActivePlayers();
 
-    // فقط یک بازیکن → برنده با فولد
     if (activePlayers.length <= 1) {
       if (activePlayers.length === 1) {
         const winner = activePlayers[0];
@@ -177,20 +180,18 @@ export default class PokerEngine {
       return;
     }
 
-    // کمتر از ۲ نفر می‌توانند شرط ببندند → بورد را تا آخر پخش کن
     if (this.isActionClosed()) {
       this.runOutBoardAndShowdown();
       return;
     }
 
-    // ریست شرط‌های راند
     this.room.players.forEach((p) => {
       p.currentBet = 0;
       (p as any).actedThisRound = false;
     });
+
     this.room.currentBet = 0;
 
-    // خیابان بعدی
     switch (this.room.state) {
       case GameState.PRE_FLOP:
         this.room.dealFlop();
@@ -214,7 +215,6 @@ export default class PokerEngine {
         return;
     }
 
-    // شروع‌کننده راند جدید (نزدیک‌ترین بازیکن فعال بعد از SB)
     const smallBlindIndex = this.room.players.findIndex((p) => p.smallBlind);
 
     let start =
@@ -234,11 +234,16 @@ export default class PokerEngine {
 
     this.room.currentPlayerIndex = start;
 
+    // شروع نوبت جدید در خیابان جدید
+    this.turnId++;
+
     console.log(
       "NEXT ROUND:",
       this.room.state,
       "TURN:",
       this.getCurrentPlayer()?.username,
+      "TURN ID:",
+      this.turnId,
     );
 
     this.onUpdate?.();
@@ -294,6 +299,7 @@ export default class PokerEngine {
         const highestBet = Math.max(
           ...this.room.players.map((p) => p.currentBet),
         );
+
         const callAmount = highestBet - player.currentBet;
 
         if (callAmount > 0) {
@@ -308,11 +314,13 @@ export default class PokerEngine {
         const highestBet = Math.max(
           ...this.room.players.map((p) => p.currentBet),
         );
+
         const total = highestBet - player.currentBet + amount;
         const actualAmount = Math.min(total, player.chips);
 
         player.bet(actualAmount);
         this.room.pot += actualAmount;
+
         this.room.currentBet = Math.max(
           ...this.room.players.map((p) => p.currentBet),
         );
@@ -321,6 +329,7 @@ export default class PokerEngine {
 
       case PlayerAction.ALL_IN: {
         const chips = player.chips;
+
         console.log("🔥 ALL IN:", player.username, "CHIPS:", chips);
 
         if (chips > 0) {
@@ -339,6 +348,7 @@ export default class PokerEngine {
     (player as any).actedThisRound = true;
 
     console.log("ACTION:", player.username, action);
+
     console.log(
       "PLAYER STATUS:",
       this.room.players.map((p) => ({
@@ -351,7 +361,6 @@ export default class PokerEngine {
       })),
     );
 
-    // ─── فقط یک بازیکن مانده ───
     const activePlayers = this.getActivePlayers();
 
     if (activePlayers.length === 1) {
@@ -372,7 +381,6 @@ export default class PokerEngine {
       return;
     }
 
-    // ─── دیگر کسی نمی‌تواند شرط ببندد (All-In / Call All-In) ───
     if (this.isActionClosed()) {
       console.log("🔥 ACTION CLOSED (≤1 player can still act)");
       this.onUpdate?.();
@@ -380,10 +388,10 @@ export default class PokerEngine {
       this.roundTimer = setTimeout(() => {
         this.runOutBoardAndShowdown();
       }, 700);
+
       return;
     }
 
-    // ─── راند شرط‌بندی تمام شده ───
     if (this.isBettingRoundFinished()) {
       console.log("🏁 ROUND FINISHED");
       this.onUpdate?.();
@@ -391,10 +399,10 @@ export default class PokerEngine {
       this.roundTimer = setTimeout(() => {
         this.nextRound();
       }, 1000);
+
       return;
     }
 
-    // ─── نوبت بعدی ───
     setTimeout(() => {
       this.nextTurn();
       this.onUpdate?.();
@@ -402,7 +410,7 @@ export default class PokerEngine {
   }
 
   // =====================================================
-  // BETTING ROUND FINISHED  (باگ All-In از راند قبل اینجا بود)
+  // BETTING ROUND FINISHED
   // =====================================================
 
   isBettingRoundFinished(): boolean {
@@ -410,12 +418,10 @@ export default class PokerEngine {
 
     if (activePlayers.length <= 1) return true;
 
-    // همه All-In → راند تمام
     if (activePlayers.every((p) => p.allIn)) return true;
 
     const highestBet = Math.max(...activePlayers.map((p) => p.currentBet));
 
-    // All-Inها نیازی به actedThisRound ندارند
     return activePlayers.every(
       (p) =>
         p.allIn || ((p as any).actedThisRound && p.currentBet === highestBet),
@@ -454,6 +460,7 @@ export default class PokerEngine {
       this.onWin?.(winner.id, wonAmount);
 
       this.room.pot = 0;
+
       console.log("🏆 SHOWDOWN WINNER:", winner.username);
       this.onUpdate?.();
 
@@ -489,11 +496,13 @@ export default class PokerEngine {
     console.log("🏆 WINNING HAND:", winnerResult.result.name);
 
     const wonAmount = this.room.pot;
+
     winnerResult.player.chips += wonAmount;
     this.onWin?.(winnerResult.player.id, wonAmount);
 
     this.room.pot = 0;
     this.room.state = GameState.SHOWDOWN;
+
     this.onUpdate?.();
 
     setTimeout(() => this.startNextHand(), 15000);
@@ -539,6 +548,7 @@ export default class PokerEngine {
       });
 
       this.onUpdate?.();
+
       console.log("🟡 TABLE IS WAITING");
       return;
     }
@@ -553,11 +563,20 @@ export default class PokerEngine {
     this.room.winnerHand = null;
     this.room.winnerCards = [];
 
+    // شناسه دست جدید
+    this.turnId++;
+
     this.room.nextDealer();
     this.room.startGame();
+
     this.onUpdate?.();
 
-    console.log("🎮 NEW HAND STARTED:", this.room.state);
+    console.log(
+      "🎮 NEW HAND STARTED:",
+      this.room.state,
+      "TURN ID:",
+      this.turnId,
+    );
   }
 
   // =====================================================

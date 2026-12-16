@@ -117,7 +117,7 @@ export function pokerGameSocket(io: Server) {
           engine.onUpdate = () => {
             if (games.get(roomId)?.engine !== engine) return;
 
-            emitGameUpdate(io, roomId, room);
+            emitGameUpdate(io, roomId, room, engine);
 
             setTimeout(() => {
               if (games.get(roomId)?.engine !== engine) return;
@@ -191,8 +191,15 @@ export function pokerGameSocket(io: Server) {
 
       console.log("GAME START:", roomId);
 
-      socket.emit("game-start", serialize(game.room, userId));
-      socket.to(roomId).emit("game-start", serialize(game.room));
+      socket.emit(
+        "game-start",
+        serialize(game.room, userId, game.engine.turnId),
+      );
+
+      socket.to(roomId).emit(
+        "game-start",
+        serialize(game.room, undefined, game.engine.turnId),
+      );
 
       checkBotTurn(io, roomId, game);
     });
@@ -227,8 +234,15 @@ export function pokerGameSocket(io: Server) {
 
       game.engine.playerAction(player, action, amount);
 
-      socket.emit("game-update", serialize(game.room, userId));
-      socket.to(roomId).emit("game-update", serialize(game.room));
+      socket.emit(
+        "game-update",
+        serialize(game.room, userId, game.engine.turnId),
+      );
+
+      socket.to(roomId).emit(
+        "game-update",
+        serialize(game.room, undefined, game.engine.turnId),
+      );
 
       setTimeout(() => {
         if (games.get(roomId)?.engine !== game.engine) return;
@@ -343,7 +357,7 @@ export function pokerGameSocket(io: Server) {
           accountChips: updatedUser.chips,
         });
 
-        emitGameUpdate(io, roomId, game.room);
+        emitGameUpdate(io, roomId, game.room, game.engine);
 
         console.log("================================================\n");
       } catch (error) {
@@ -471,7 +485,7 @@ async function checkBotTurn(
 
     game.engine.playerAction(player, move.action, move.amount);
 
-    emitGameUpdate(io, roomId, game.room);
+    emitGameUpdate(io, roomId, game.room, game.engine);
 
     await new Promise((resolve) => setTimeout(resolve, 700));
 
@@ -489,14 +503,22 @@ async function checkBotTurn(
 // GAME UPDATE
 // =========================================================
 
-function emitGameUpdate(io: Server, roomId: string, room: Room) {
+function emitGameUpdate(
+  io: Server,
+  roomId: string,
+  room: Room,
+  engine: PokerEngine,
+) {
   room.players.forEach((player) => {
     const socketId = [...socketUsers.entries()].find(
       ([_, userId]) => String(userId) === String(player.id),
     )?.[0];
 
     if (socketId) {
-      io.to(socketId).emit("game-update", serialize(room, player.id));
+      io.to(socketId).emit(
+        "game-update",
+        serialize(room, player.id, engine.turnId),
+      );
     }
   });
 }
@@ -505,13 +527,20 @@ function emitGameUpdate(io: Server, roomId: string, room: Room) {
 // SERIALIZE
 // =========================================================
 
-function serialize(room: Room, userId?: string) {
+function serialize(
+  room: Room,
+  userId?: string,
+  turnId = 0,
+) {
   return {
     pot: room.pot,
 
     communityCards: room.communityCards,
 
     turn: room.getCurrentPlayer()?.id,
+
+    // شناسه یکتا برای هر نوبت
+    turnId,
 
     state: room.state,
 
@@ -668,7 +697,7 @@ async function removePlayer(
     return;
   }
 
-  emitGameUpdate(io, targetRoomId, targetGame.room);
+  emitGameUpdate(io, targetRoomId, targetGame.room, targetGame.engine);
 
   checkBotTurn(io, targetRoomId, targetGame);
 }
