@@ -1,4 +1,3 @@
-
 import { Server, Socket } from "socket.io";
 import User from "../models/User";
 
@@ -44,23 +43,27 @@ export function pokerGameSocket(io: Server) {
             smallBlind: number,
             bigBlind: number,
           ): number {
-            const tableRanges: Record<string, { min: number; max: number }> = {
-              "1/2": { min: 40, max: 200 },
-              "2/4": { min: 80, max: 400 },
-              "5/10": { min: 200, max: 1000 },
-              "10/20": { min: 800, max: 4000 },
-              "20/40": { min: 2000, max: 5000 },
+            const tableMaxBuyIn: Record<string, number> = {
+              "1/2": 200,
+              "2/4": 400,
+              "5/10": 1000,
+              "10/20": 4000,
+              "20/40": 5000,
             };
 
             const key = `${Number(smallBlind)}/${Number(bigBlind)}`;
-            const range = tableRanges[key];
+            const maxBuyIn = tableMaxBuyIn[key];
 
-            if (!range) {
+            if (!maxBuyIn) {
               throw new Error(`Unknown poker table stakes: ${key}`);
             }
 
+            // ربات بین ۱۰ تا ۲۵ درصد بیشتر از سقف ورود
+            const minChips = Math.ceil(maxBuyIn * 1.1);
+            const maxChips = Math.floor(maxBuyIn * 1.25);
+
             return Math.floor(
-              Math.random() * (range.max - range.min) + range.min,
+              Math.random() * (maxChips - minChips + 1) + minChips,
             );
           }
 
@@ -216,9 +219,7 @@ export function pokerGameSocket(io: Server) {
 
       if (!player) return;
 
-      if (
-        String(game.engine.getCurrentPlayer()?.id) !== String(userId)
-      ) {
+      if (String(game.engine.getCurrentPlayer()?.id) !== String(userId)) {
         return;
       }
 
@@ -469,8 +470,7 @@ async function checkBotTurn(
     }
 
     if (
-      String(game.engine.getCurrentPlayer()?.id) !==
-      String(currentPlayerId)
+      String(game.engine.getCurrentPlayer()?.id) !== String(currentPlayerId)
     ) {
       console.log("OLD TIMER STOP:", player.username);
       return;
@@ -491,8 +491,7 @@ async function checkBotTurn(
     }
 
     if (
-      String(game.engine.getCurrentPlayer()?.id) !==
-      String(currentPlayerId)
+      String(game.engine.getCurrentPlayer()?.id) !== String(currentPlayerId)
     ) {
       return;
     }
@@ -565,10 +564,7 @@ function serialize(room: Room, userId?: string) {
       smallBlind: p.smallBlind,
       bigBlind: p.bigBlind,
       isBot: (p as any).isBot ?? false,
-      hand:
-        room.state === GameState.SHOWDOWN || p.id === userId
-          ? p.hand
-          : [],
+      hand: room.state === GameState.SHOWDOWN || p.id === userId ? p.hand : [],
     })),
   };
 }
@@ -577,11 +573,7 @@ function serialize(room: Room, userId?: string) {
 // REMOVE PLAYER
 // =========================================================
 
-async function removePlayer(
-  socket: Socket,
-  io: Server,
-  shouldRefund = false,
-) {
+async function removePlayer(socket: Socket, io: Server, shouldRefund = false) {
   const userId = socketUsers.get(socket.id);
 
   if (!userId) {
@@ -667,10 +659,7 @@ async function removePlayer(
   socketUsers.delete(socket.id);
 
   // FOLD IF CURRENT PLAYER
-  if (
-    String(targetGame.engine.getCurrentPlayer()?.id) ===
-    String(userId)
-  ) {
+  if (String(targetGame.engine.getCurrentPlayer()?.id) === String(userId)) {
     targetGame.engine.playerAction(player, PlayerAction.FOLD);
   }
 
@@ -678,9 +667,7 @@ async function removePlayer(
   targetGame.room.removePlayer(userId);
 
   // HUMAN PLAYERS
-  const humanPlayers = targetGame.room.players.filter(
-    (p) => !(p as any).isBot,
-  );
+  const humanPlayers = targetGame.room.players.filter((p) => !(p as any).isBot);
 
   if (humanPlayers.length === 0) {
     console.log("STOP GAME:", targetRoomId);
